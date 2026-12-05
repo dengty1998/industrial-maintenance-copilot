@@ -55,33 +55,70 @@ Python 3.11。运行依赖拟用 `langchain`、`langchain-openai`（聊天与嵌
 ```text
 AGENTS.md
 README.md
-pyproject.toml
+requirements.txt
 .env.example
-src/maintenance_copilot/
-  cli.py
+app/
+  __init__.py
   config.py
-  providers.py
-  retrieval.py
+  llm.py
+  models.py
+  knowledge_base.py
+  reranker.py
   tools.py
-  schemas.py
   graph.py
   tracing.py
+  evaluation.py
+  cli.py
 data/
   manuals/
-  assets.json
-  maintenance.json
-evals/
-  cases.jsonl
-  run.py
+  mock/
 tests/
+  unit/
+  integration/
+scripts/
+docs/
 ```
+
+### 开发环境
+
+在仓库根目录用 PowerShell 执行。需要先安装 Python 3.11 并让 Windows Python Launcher 能找到它。
+
+```powershell
+py -3.11 -m venv .venv
+.\.venv\Scripts\python.exe -m pip install -r requirements.txt
+.\.venv\Scripts\python.exe -m pip check
+if (-not (Test-Path .env)) { Copy-Item .env.example .env }
+```
+
+直接调用虚拟环境的解释器即可。若希望在当前终端激活，可运行 `.\.venv\Scripts\Activate.ps1`。确认 `python --version` 显示 3.11.x。
+
+通过本地编辑器在 `.env` 填写 `LLM_API_KEY`，其余五项可沿用模板。也可以通过运行环境注入配置，同名进程变量优先于文件值。模板中的密钥留空，离线验证无需真实密钥。`RERANK_ENABLED` 接受 `true`、`false`、`1` 和 `0`。配置加载不访问网络，密钥从配置对象的文本表示中省略。真实 API 调用阶段会校验密钥是否已配置。
+
+### 模块职责
+
+| 模块 | 职责 |
+|---|---|
+| `__init__.py` | 声明应用包。 |
+| `config.py` | 通过 python-dotenv 读取项目根目录的配置文件，并合并进程环境。 |
+| `llm.py` | 创建 SiliconFlow 的聊天和嵌入客户端。 |
+| `models.py` | 定义工具结果、证据和结构化答案。 |
+| `knowledge_base.py` | 加载手册、切块、建索引和执行向量召回。 |
+| `reranker.py` | 调用 SiliconFlow 重排端点并映射候选索引。 |
+| `tools.py` | 定义手册、设备状态和维修历史三个只读工具。 |
+| `graph.py` | 定义状态、条件路由、线程检查点和人工审核。 |
+| `tracing.py` | 记录结构化执行事件并控制敏感字段。 |
+| `evaluation.py` | 执行检索与 Agent 评估并汇总指标。 |
+| `cli.py` | 提供本地会话和审核交互。 |
+
+本阶段交付 `config.py` 和其余模块的占位文件。`data/manuals` 和 `data/mock` 分别预留给合成手册与设备数据，`tests/unit` 和 `tests/integration` 分别预留给单元与集成测试，`scripts` 和 `docs` 预留给验证脚本和补充文档。
 
 ## 实施顺序与验收
 
 | 阶段 | 交付与验证 |
 |---|---|
 | 0 需求与设计 | 评审本文件及 AGENTS.md。 |
-| 1 服务接入 | 配置、依赖、客户端和最小探针。验证四种真实调用及工具结果回传，并以离线测试覆盖配置、超时和鉴权错误。 |
+| 1 项目骨架与配置 | 包和目录、Python 3.11 环境、依赖版本、配置加载和虚拟环境指南。 |
+| 后续服务接入 | 客户端和最小探针。验证四种真实调用及工具结果回传，并以离线测试覆盖超时和鉴权错误。 |
 | 2 数据与检索 | 增加合成手册、状态与历史，完成三工具及 RAG。验证稳定引用、向量召回、重排索引映射和可观测降级。 |
 | 3 Agent 工作流 | 完成工具循环、结构化校验、线程记忆、审核和 CLI。验证多工具、追问、线程隔离、批准与拒绝、预算耗尽和非法引用。 |
 | 4 评估与演示 | 交付评估集、执行脚本、结构化追踪及演示步骤。以带相关章节标签的固定问集报告 Recall@3 和 MRR@3，比较同一候选集的向量排序与重排。报告工具覆盖、结构校验、引用有效性、人工审核路径及失败案例。 |

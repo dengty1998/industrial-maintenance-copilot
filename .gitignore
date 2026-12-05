@@ -1,0 +1,16 @@
+.venv/
+.bootstrap/
+__pycache__/
+*.py[cod]
+.pytest_cache/
+.env
+.env.*
+!.env.example
+*.pem
+*.key
+*.pfx
+*.p12
+.netrc
+.aws/
+secrets/
+credentials.json
