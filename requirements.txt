@@ -1,8 +1,10 @@
+httpx==0.29.0
 langchain==1.5.2
 langchain-core==1.9.1
 langchain-openai==1.8.7
 langchain-text-splitters==1.2.0
 langgraph==1.2.25
+langsmith==0.16.8
 numpy==2.4.6
 pydantic==2.14.4
 python-dotenv==1.2.4

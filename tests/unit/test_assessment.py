@@ -62,3 +62,19 @@ def test_generation_stops_after_two_invalid_attempts():
     with pytest.raises(AssessmentError):
         generate_assessment(model, "What is wrong with P-102?", {})
     assert model.invoke.call_count == 2
+
+
+def test_generation_attaches_original_evidence_from_selected_ids(payload):
+    del payload["supporting_evidence"]
+    model = Mock()
+    model.invoke.return_value = AIMessage(content=json.dumps(payload))
+    source = "Simulated P-102 vibration: 4.2 mm/s RMS."
+    result = generate_assessment(model, "What is wrong with P-102?", {"status:P-102": source})
+    assert result.supporting_evidence[0].fact == source
+    assert model.invoke.call_count == 1
+
+
+def test_reference_only_output_cannot_invent_source(payload):
+    del payload["supporting_evidence"]
+    with pytest.raises(AssessmentError, match="evidence IDs"):
+        parse_assessment(json.dumps(payload), {}, attach_evidence=True)

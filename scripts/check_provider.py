@@ -3,10 +3,11 @@
 import json
 import math
 import sys
-from urllib.parse import urlsplit
 
 import requests
+from httpx import Client
 from langchain_openai import ChatOpenAI, OpenAIEmbeddings
+from langsmith import tracing_context
 
 from app.config import load_settings
 
@@ -160,6 +161,7 @@ class ProviderChecks:
             "base_url": self.settings.llm_base_url,
             "timeout": 30,
             "max_retries": 0,
+            "http_client": Client(follow_redirects=False),
         }
 
     def langchain_chat(self):
@@ -218,6 +220,7 @@ def safe_error(error):
     return f"Diagnostic raised {type(error).__name__}"
 
 
+@tracing_context(enabled=False)
 def main():
     # Keep verbose SDK and HTTP logging from exposing request details.
     import logging
@@ -226,13 +229,7 @@ def main():
     blocked = None
     try:
         settings = load_settings()
-        url = urlsplit(settings.llm_base_url)
         require(bool(settings.llm_api_key), "LLM_API_KEY is missing; live checks were not run")
-        require(
-            url.scheme == "https" and url.hostname and not url.username
-            and not url.password and not url.query and not url.fragment,
-            "LLM_BASE_URL must be an HTTPS API base URL without credentials, query or fragment",
-        )
     except DiagnosticError as error:
         blocked = str(error)
     except ValueError:

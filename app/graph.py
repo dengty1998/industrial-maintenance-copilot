@@ -1,7 +1,8 @@
 """LangGraph state, routing, and human review."""
 
 import json
-from time import sleep
+import re
+from time import perf_counter, sleep
 from typing import Literal
 from uuid import uuid4
 
@@ -13,7 +14,7 @@ from langgraph.prebuilt import ToolNode, tools_condition
 from langgraph.types import interrupt
 
 from app.llm import generate_assessment
-from app.models import AssessmentError, SearchArguments
+from app.models import AssessmentError, ReferenceCheck, SearchArguments, evidence_only_assessment
 from app.tools import TOOL_NAMES
 
 
@@ -41,6 +42,7 @@ class AgentState(MessagesState):
     final_assessment: dict | None
     errors: list[str]
     review_status: Literal["not_started", "pending", "approved", "rejected"]
+    token_usage: dict[str, int]
 
 
 def _failure(error: Exception) -> tuple[str, bool]:
@@ -106,6 +108,33 @@ def _planner_message(message):
     return message.model_copy(update={"content": json.dumps({"status": status, "passages": count})})
 
 
+def _reference_checks(results, evidence):
+    source_id = "pump_manual:2:0"
+    manual = evidence.get(source_id, "")
+    checks = []
+    for metric, field, unit, label in (
+        ("temperature", "temperature_c", "°C", "bearing housing temperature is"),
+        ("vibration", "vibration_mm_s_rms", "mm/s RMS", "Normal overall vibration at the bearing housing is"),
+    ):
+        bounds = re.search(rf"{label} (\d+(?:\.\d+)?)[–-](\d+(?:\.\d+)?) {re.escape(unit)}", manual)
+        if not bounds:
+            continue
+        lower, upper = map(float, bounds.groups())
+        if lower > upper:
+            continue
+        for result in results:
+            if result.get("equipment_status") not in {"running", "running_with_vibration_alert"}:
+                continue
+            value = result[field]
+            checks.append(ReferenceCheck(
+                observed_source=result["evidence_id"], reference_source=source_id,
+                metric=metric, unit=unit, value=value, lower=lower, upper=upper,
+                relation="below" if value < lower else "above" if value > upper else "within",
+                applicability="Simulated steady-duty range; comparable operating conditions are unverified.",
+            ).model_dump(mode="json"))
+    return checks
+
+
 def build_graph(model, tools, *, assessment_model=None, checkpointer=None):
     """Compile the workflow. The draft uses an unbound interface to the same model."""
     tools = tuple(tool for tool in tools if tool.name in TOOL_NAMES)
@@ -119,7 +148,14 @@ def build_graph(model, tools, *, assessment_model=None, checkpointer=None):
         } else "tool_execution_error"
         return json.dumps({"status": kind})
 
-    tool_node = ToolNode(tools, handle_tool_errors=safe_tool_error)
+    def timed_tool(request, execute):
+        started = perf_counter()
+        message = execute(request)
+        if isinstance(message, ToolMessage):
+            message.response_metadata["execution_ms"] = round((perf_counter() - started) * 1000, 1)
+        return message
+
+    tool_node = ToolNode(tools, handle_tool_errors=safe_tool_error, wrap_tool_call=timed_tool)
 
     def begin(state: AgentState):
         question = SearchArguments(query=state["question"]).query
@@ -130,7 +166,7 @@ def build_graph(model, tools, *, assessment_model=None, checkpointer=None):
         return {
             "question": question,
             "messages": [RemoveMessage(id=REMOVE_ALL_MESSAGES), *history, HumanMessage(content=question)],
-            "tool_results": [], "retrieved_documents": [], "errors": [],
+            "tool_results": [], "retrieved_documents": [], "errors": [], "token_usage": {},
             "execution": {"run_id": uuid4().hex, "tool_rounds": 0, "tool_calls": 0},
             "draft": None, "final_assessment": None, "review_status": "not_started",
         }
@@ -146,16 +182,17 @@ def build_graph(model, tools, *, assessment_model=None, checkpointer=None):
         if not isinstance(reply, AIMessage):
             return {"errors": [*state["errors"], "invalid_agent_response"]}
         calls = reply.tool_calls
+        usage = reply.usage_metadata or {}
         ids = [call.get("id") for call in calls]
         if reply.invalid_tool_calls or any(not item for item in ids) or len(set(ids)) != len(ids):
-            return {"errors": [*state["errors"], "invalid_tool_call_protocol"]}
+            return {"errors": [*state["errors"], "invalid_tool_call_protocol"], "token_usage": usage}
         execution = state["execution"]
         if calls and (
             execution["tool_rounds"] >= MAX_TOOL_ROUNDS
             or execution["tool_calls"] + len(calls) > MAX_TOOL_CALLS
         ):
-            return {"errors": [*state["errors"], "tool_budget_exhausted"]}
-        return {"messages": [reply]}
+            return {"errors": [*state["errors"], "tool_budget_exhausted"], "token_usage": usage}
+        return {"messages": [reply], "token_usage": usage}
 
     def after_agent(state: AgentState):
         if any(error in {"provider_http_401", "provider_http_403"} for error in state["errors"]):
@@ -174,7 +211,12 @@ def build_graph(model, tools, *, assessment_model=None, checkpointer=None):
                     raise ValueError
             except (TypeError, ValueError):
                 data = {"status": "tool_execution_error"}
-            batch.append({**data, "tool": message.name, "tool_call_id": message.tool_call_id})
+            if message.name not in TOOL_NAMES:
+                data = {"status": "unknown_tool"}
+            batch.append({
+                **data, "tool": message.name, "tool_call_id": message.tool_call_id,
+                "execution_ms": message.response_metadata.get("execution_ms"),
+            })
         batch.reverse()
         execution = state["execution"]
         return {
@@ -196,24 +238,58 @@ def build_graph(model, tools, *, assessment_model=None, checkpointer=None):
         }
 
     def draft(state: AgentState):
+        usage = {}
+        results = state["tool_results"]
+        missing_assets = {
+            item["asset_id"] for item in results if item["status"] == "not_found" and "asset_id" in item
+        }
+        # Refuse to produce an asset diagnosis when an attempted asset lookup failed.
+        if missing_assets:
+            return {
+                "errors": [*state["errors"], "asset_not_found"],
+                "execution": {**state["execution"], "missing_assets": sorted(missing_assets)},
+            }
+        evidence = _evidence(results)
+        reference_checks = _reference_checks(results, evidence)
+
+        def capture_usage(reply):
+            for key in ("input_tokens", "output_tokens", "total_tokens"):
+                count = (reply.usage_metadata or {}).get(key)
+                if type(count) is int and count >= 0:
+                    usage[key] = usage.get(key, 0) + count
+
         context = [
             message.content for message in state["messages"]
             if isinstance(message, HumanMessage) or message.additional_kwargs.get("approved_assessment")
         ][:-1]
         try:
             assessment = _retry_transient(lambda: generate_assessment(
-                assessment_model, state["question"], _evidence(state["tool_results"]),
+                assessment_model, state["question"], evidence,
                 context=context,
                 observations=[(item["tool"], item["status"]) for item in state["tool_results"]],
+                reference_checks=reference_checks,
+                on_reply=capture_usage,
             ))
         except AssessmentError as error:
-            return {
+            failure = {
                 "errors": [*state["errors"], "assessment_validation_failed"],
                 "execution": {**state["execution"], "assessment_failure": str(error)},
+                "token_usage": usage,
             }
+            if evidence:
+                failure.update({
+                    "draft": {**evidence_only_assessment(evidence).model_dump(mode="json"),
+                              "reference_checks": reference_checks},
+                    "review_status": "pending",
+                })
+            return failure
         except Exception as error:
-            return {"errors": [*state["errors"], _failure(error)[0]]}
-        return {"draft": assessment.model_dump(mode="json"), "review_status": "pending"}
+            return {"errors": [*state["errors"], _failure(error)[0]], "token_usage": usage}
+        return {
+            "draft": {**assessment.model_dump(mode="json"), "reference_checks": reference_checks},
+            "review_status": "pending",
+            "token_usage": usage,
+        }
 
     def review(state: AgentState):
         decision = interrupt({"assessment": state["draft"]})

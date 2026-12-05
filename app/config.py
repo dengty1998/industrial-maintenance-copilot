@@ -3,6 +3,7 @@
 import os
 from dataclasses import dataclass, field
 from pathlib import Path
+from urllib.parse import urlsplit
 
 from dotenv import dotenv_values
 
@@ -19,6 +20,20 @@ class Settings:
     rerank_model: str = "Qwen/Qwen3-Reranker-0.6B"
     rerank_enabled: bool = True
     retrieval_min_score: float = 0.50
+
+    def __post_init__(self):
+        try:
+            url = urlsplit(self.llm_base_url)
+            port = url.port
+        except ValueError:
+            raise ValueError("Invalid LLM_BASE_URL") from None
+        if (
+            url.scheme != "https" or not url.hostname or url.username is not None
+            or url.password is not None or url.query or url.fragment
+            or "\\" in self.llm_base_url or any(char.isspace() for char in self.llm_base_url)
+            or port == 0
+        ):
+            raise ValueError("LLM_BASE_URL requires HTTPS without credentials, query or fragment")
 
 
 def load_settings(env_file: Path = _PROJECT_ENV) -> Settings:

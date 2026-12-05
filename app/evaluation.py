@@ -5,6 +5,7 @@ import logging
 from pathlib import Path
 from statistics import mean
 from time import perf_counter
+from langsmith import tracing_context
 
 from app.config import load_settings
 from app.knowledge_base import KnowledgeBase, load_chunks
@@ -36,6 +37,7 @@ def evaluate(kb, cases):
     return baseline, reranked
 
 
+@tracing_context(enabled=False)
 def main():
     logging.basicConfig(level=logging.WARNING, format="%(levelname)s: %(message)s")
     try:
@@ -44,9 +46,13 @@ def main():
             print("Evaluation requires a local LLM_API_KEY and RERANK_ENABLED=true.")
             return 1
         cases = [json.loads(line) for line in CASES.read_text(encoding="utf-8").splitlines()]
-        known_ids = {doc.id for doc in load_chunks()}
-        if not all(set(case["chunk_ids"]) <= known_ids for case in cases):
-            print("Evaluation dataset contains outdated chunk IDs.")
+        known_sources = {doc.id: doc.metadata["document_id"] for doc in load_chunks()}
+        if not cases or not all(
+            case["chunk_ids"] and all(identifier in known_sources for identifier in case["chunk_ids"])
+            and {known_sources[identifier] for identifier in case["chunk_ids"]} == set(case["document_ids"])
+            for case in cases
+        ):
+            print("Evaluation dataset is empty or contains inconsistent source and chunk labels.")
             return 1
         kb = KnowledgeBase.from_settings(settings)
         baseline, reranked = evaluate(kb, cases)

@@ -5,6 +5,7 @@ import re
 from dataclasses import dataclass, replace
 from pathlib import Path
 
+from httpx import Client
 from langchain_core.documents import Document
 from langchain_core.embeddings import Embeddings
 from langchain_core.vectorstores import InMemoryVectorStore
@@ -68,6 +69,7 @@ class KnowledgeBase:
             check_embedding_ctx_length=False,
             timeout=30,
             max_retries=0,
+            http_client=Client(follow_redirects=False),
         )
         reranker = SiliconFlowReranker(settings) if settings.rerank_enabled else None
         return cls(embeddings, directory, reranker, min_score=settings.retrieval_min_score)
@@ -82,8 +84,13 @@ class KnowledgeBase:
         ]
 
     def rerank(self, query: str, candidates: list[SearchHit]) -> list[SearchHit]:
-        if self.reranker is None or not candidates:
-            return candidates
+        return self._rerank(query, candidates)[0]
+
+    def _rerank(self, query: str, candidates: list[SearchHit]) -> tuple[list[SearchHit], str]:
+        if self.reranker is None:
+            return candidates, "disabled"
+        if not candidates:
+            return candidates, "no_candidates"
         try:
             ranking = self.reranker.rank(
                 query.strip(), [hit.document.page_content for hit in candidates],
@@ -91,8 +98,11 @@ class KnowledgeBase:
             )
         except RerankError as error:
             LOGGER.warning("Reranking failed; using vector-only results (%s)", error)
-            return candidates
-        return [replace(candidates[index], rerank_score=score) for index, score in ranking]
+            return candidates, "fallback"
+        return [replace(candidates[index], rerank_score=score) for index, score in ranking], "applied"
+
+    def search_with_status(self, query: str) -> tuple[list[SearchHit], str]:
+        return self._rerank(query, self.vector_search(query))
 
     def search(self, query: str) -> list[SearchHit]:
-        return self.rerank(query, self.vector_search(query))
+        return self.search_with_status(query)[0]

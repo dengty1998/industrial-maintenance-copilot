@@ -24,8 +24,8 @@ flowchart TD
     tools --> collect_evidence --> agent
     agent -. 收集完成或停止收集 .-> draft_assessment
     agent -. 鉴权失败 .-> END
-    draft_assessment -. 有有效草稿 .-> human_review
-    draft_assessment -. 草稿失败 .-> END
+    draft_assessment -. 有效草稿或证据汇总 .-> human_review
+    draft_assessment -. 无可审核结果 .-> END
     human_review --> END
 ```
 

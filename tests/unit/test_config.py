@@ -1,6 +1,16 @@
 import pytest
 
-from app.config import load_settings
+from app.config import Settings, load_settings
+
+
+@pytest.mark.parametrize("base_url", [
+    "http://example.test/v1", "https://user:credential@example.test/v1",
+    "https://example.test/v1?token=credential", "https://example.test/v1#credential",
+])
+def test_rejects_insecure_base_url_without_echoing_credentials(base_url):
+    with pytest.raises(ValueError, match="LLM_BASE_URL") as error:
+        Settings(llm_api_key="test-key", llm_base_url=base_url)
+    assert "credential" not in str(error.value).replace("credentials", "")
 
 
 def test_load_settings_uses_file_and_prefers_process_environment(tmp_path, monkeypatch):
