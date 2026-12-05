@@ -1,0 +1,9 @@
+{"query":"What motor rating and design flow does P-102 have?", "document_ids":["pump_manual"], "chunk_ids":["pump_manual:1:0"]}
+{"query":"What is the normal bearing housing temperature range at steady duty?", "document_ids":["pump_manual"], "chunk_ids":["pump_manual:2:0"]}
+{"query":"What measurements and service checks are part of the weekly inspection and planned outage?", "document_ids":["pump_manual"], "chunk_ids":["pump_manual:3:0"]}
+{"query":"P-102 vibration increased. What should I verify before blaming a mechanical fault?", "document_ids":["vibration_troubleshooting"], "chunk_ids":["vibration_troubleshooting:1:0"]}
+{"query":"What could gravel-like noise and falling pump head indicate?", "document_ids":["vibration_troubleshooting"], "chunk_ids":["vibration_troubleshooting:2:0"]}
+{"query":"Which combination of noise, temperature and vibration suggests bearing degradation?", "document_ids":["vibration_troubleshooting"], "chunk_ids":["vibration_troubleshooting:3:0"]}
+{"query":"What must authorized personnel verify before opening a pressurized pump?", "document_ids":["safety_procedure"], "chunk_ids":["safety_procedure:1:0"]}
+{"query":"Which precautions apply to observers while the pump is running?", "document_ids":["safety_procedure"], "chunk_ids":["safety_procedure:2:0"]}
+{"query":"Before opening a guard to inspect the coupling during an outage, what steps and checks apply?", "document_ids":["pump_manual","safety_procedure"], "chunk_ids":["pump_manual:3:0","safety_procedure:1:0"]}

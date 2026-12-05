@@ -41,3 +41,11 @@ def test_load_settings_rejects_invalid_rerank_flag(tmp_path, monkeypatch):
 
     with pytest.raises(ValueError, match="RERANK_ENABLED"):
         load_settings(tmp_path / "missing.env")
+
+
+@pytest.mark.parametrize("value", ["nan", "1.1", "invalid"])
+def test_load_settings_rejects_invalid_retrieval_min_score(tmp_path, monkeypatch, value):
+    monkeypatch.setenv("RETRIEVAL_MIN_SCORE", value)
+
+    with pytest.raises(ValueError, match="RETRIEVAL_MIN_SCORE"):
+        load_settings(tmp_path / "missing.env")

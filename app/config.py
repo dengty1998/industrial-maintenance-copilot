@@ -18,6 +18,7 @@ class Settings:
     embedding_model: str = "Qwen/Qwen3-Embedding-0.6B"
     rerank_model: str = "Qwen/Qwen3-Reranker-0.6B"
     rerank_enabled: bool = True
+    retrieval_min_score: float = 0.50
 
 
 def load_settings(env_file: Path = _PROJECT_ENV) -> Settings:
@@ -31,6 +32,12 @@ def load_settings(env_file: Path = _PROJECT_ENV) -> Settings:
     enabled = read("RERANK_ENABLED", "true").lower()
     if enabled not in {"true", "false", "1", "0"}:
         raise ValueError("RERANK_ENABLED must be true, false, 1, or 0")
+    try:
+        min_score = float(read("RETRIEVAL_MIN_SCORE", str(defaults.retrieval_min_score)))
+    except ValueError:
+        raise ValueError("RETRIEVAL_MIN_SCORE must be a number between -1 and 1") from None
+    if not -1 <= min_score <= 1:
+        raise ValueError("RETRIEVAL_MIN_SCORE must be a number between -1 and 1")
 
     return Settings(
         llm_api_key=read("LLM_API_KEY"),
@@ -39,4 +46,5 @@ def load_settings(env_file: Path = _PROJECT_ENV) -> Settings:
         embedding_model=read("EMBEDDING_MODEL", defaults.embedding_model),
         rerank_model=read("RERANK_MODEL", defaults.rerank_model),
         rerank_enabled=enabled in {"true", "1"},
+        retrieval_min_score=min_score,
     )

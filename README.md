@@ -29,7 +29,7 @@ flowchart TD
 ```
 
 - 模型节点通过 `ChatOpenAI.bind_tools` 提供工具定义。执行节点逐个校验模型给出的工具名和参数，保留调用 ID，并将结果作为对应的工具消息返回。无效调用返回受控错误。硬性预算覆盖模型轮数和工具调用总数，耗尽后用现有证据生成草稿。路由只依据图状态及模型输出。
-- `search_manual(query)` 返回带稳定 ID、手册名、章节和摘录的片段。预先按章节用 `RecursiveCharacterTextSplitter` 切块，启动时用指定 embedding 模型建 `InMemoryVectorStore`。请求时向量召回最多 8 条，再由 reranker 选 3 条，数量为可调初值。用响应索引映射原候选及其元数据。关闭重排或重排失败时保留向量顺序，并记录原因。向量阶段失败时标记手册证据不可用。
+- 计划中的 `search_manual(query)` 会调用检索子系统，返回带稳定 ID、手册名、章节和摘录的片段。检索在启动时建 `InMemoryVectorStore`，查询时向量召回最多 5 条，再由 reranker 选最多 3 条。关闭重排或重排失败时返回原始向量结果。向量阶段失败会向调用方传播，供后续工具层报告手册证据不可用。
 - `get_asset_status(asset_id)` 返回合成观测时间、运行状态及带单位的指标。`get_maintenance_history(asset_id)` 返回有日期和稳定记录 ID 的历史条目。未知资产与无历史分别表示。状态、历史与手册是独立来源，可以交叉支持排查建议。
 - 图状态保存消息、当前轮证据、剩余预算和审核结果。对话历史按 `thread_id` 隔离并限制输入上下文长度。每轮重置工具预算和证据清单。线程级持久化按单个 CLI 进程内跨轮保存设计，重启后的恢复不在当前提案内。
 - 同一模型在独立节点按明确提示词生成 JSON，由 Pydantic 校验字段和引用。结构修复最多重试一次，仍失败时显示受控错误并结束该轮。证据不足时明确记录缺口，不补造事实。每个有效草稿均经 `interrupt()` 暂停，同进程下用同一 `thread_id` 和 `Command(resume=...)` 提交批准或拒绝。审核节点可重入，恢复时无需重跑工具。
@@ -45,6 +45,7 @@ flowchart TD
 | `EMBEDDING_MODEL` | `Qwen/Qwen3-Embedding-0.6B` |
 | `RERANK_MODEL` | `Qwen/Qwen3-Reranker-0.6B` |
 | `RERANK_ENABLED` | `true` |
+| `RETRIEVAL_MIN_SCORE` | `0.50` |
 
 Python 3.11。运行依赖拟用 `langchain`、`langchain-openai`（聊天与嵌入适配）、`langchain-core`（工具、消息与内存向量库）、`langchain-text-splitters`、`langgraph`、`pydantic` 和 `requests`（重排 HTTP 请求）。开发依赖为 `pytest`。在第一阶段解析并记录经过验证的兼容版本。CLI、JSONL 与追踪使用标准库。
 
@@ -92,7 +93,7 @@ if (-not (Test-Path .env)) { Copy-Item .env.example .env }
 
 直接调用虚拟环境的解释器即可。若希望在当前终端激活，可运行 `.\.venv\Scripts\Activate.ps1`。确认 `python --version` 显示 3.11.x。
 
-通过本地编辑器在 `.env` 填写 `LLM_API_KEY`，其余五项可沿用模板。也可以通过运行环境注入配置，同名进程变量优先于文件值。模板中的密钥留空，离线验证无需真实密钥。`RERANK_ENABLED` 接受 `true`、`false`、`1` 和 `0`。配置加载不访问网络，密钥从配置对象的文本表示中省略。真实 API 调用阶段会校验密钥是否已配置。
+通过本地编辑器在 `.env` 填写 `LLM_API_KEY`，其余配置可沿用模板。也可以通过运行环境注入配置，同名进程变量优先于文件值。模板中的密钥留空，离线验证无需真实密钥。`RERANK_ENABLED` 接受 `true`、`false`、`1` 和 `0`。配置加载不访问网络，密钥从配置对象的文本表示中省略。真实 API 调用阶段会校验密钥是否已配置。
 
 ### 模块职责
 
@@ -110,7 +111,42 @@ if (-not (Test-Path .env)) { Copy-Item .env.example .env }
 | `evaluation.py` | 执行检索与 Agent 评估并汇总指标。 |
 | `cli.py` | 提供本地会话和审核交互。 |
 
-本阶段交付 `config.py` 和其余模块的占位文件。`data/manuals` 和 `data/mock` 分别预留给合成手册与设备数据，`tests/unit` 和 `tests/integration` 分别预留给单元与集成测试，`scripts` 和 `docs` 预留给验证脚本和补充文档。
+配置、服务诊断与知识检索已有实现。Agent、设备工具及 CLI 仍为占位模块。`data/manuals` 保存合成手册，`data/mock` 预留给设备数据。
+
+### SiliconFlow 能力诊断
+
+在仓库根目录配置本地 `.env` 后运行：
+
+```powershell
+.\.venv\Scripts\python.exe -m scripts.check_provider
+```
+
+诊断使用已配置的模型和 HTTPS 基础 URL，以合成文本发送请求并输出六项 PASS/FAIL。重排作为必验能力独立检查，即使未来应用通过 `RERANK_ENABLED=false` 关闭重排。原生工具探针在默认模式未返回预期数量的结构化调用时，用同一模型尝试 `enable_thinking=false`。退出码 0 表示全部检查通过，1 表示有检查失败或被配置阻塞。表后会说明可判定的失败原因，服务端错误正文和凭据不会进入报告。缺少密钥时，各行显示 FAIL 并注明尚未执行网络检查。
+
+### 手册检索与评估
+
+加载器先按 Markdown 二级标题分段，再用 `RecursiveCharacterTextSplitter` 按约 500 字符切块，长章节相邻块最多重叠约 80 字符。整份手册可能同时谈规格、润滑和安全，按块索引可让查询匹配到具体段落，减少候选里的无关内容。重叠为跨边界的句子保留上下文。每块保留源文件、章节、设备类型、文档 ID 和块 ID。文档与查询共享同一个嵌入客户端和模型，维度由服务响应决定。
+
+向量阶段取最多 5 条，只保留余弦相似度达到 `RETRIEVAL_MIN_SCORE` 的候选。默认门槛为 `0.50`，可配置范围为 `[-1, 1]`。没有合格候选时返回空列表，跳过重排。重排通过响应索引关联原始候选，保留其元数据与向量分数，并单独添加重排分数。关闭重排或重排失败时返回过滤后的向量结果，失败会记录告警。[SiliconFlow 重排接口](https://docs.siliconflow.cn/docs/api/rerank-post)
+
+默认门槛基于当前模型和手册校准。9 条相关问题的标注片段中最低相似度约 0.622，5 条无关问题的最高候选分数约 0.394。启用门槛后，5 条无关问题均返回空结果，相关问集的 Recall@3、MRR@3 和首条来源准确率与下表一致。余弦相似度是排序信号，换模型或扩充语料后应重新校准。
+
+配置密钥和 `RERANK_ENABLED=true` 后运行：
+
+```powershell
+.\.venv\Scripts\python.exe -m app.evaluation
+```
+
+使用同一批向量候选比较两种模式。Recall@3 衡量前 3 条覆盖了多少标注相关块，MRR@3 衡量首个相关块的排名，来源准确率检查首条所属文档是否在标注集合中。延迟为每查询平均值，包含查询嵌入与搜索，重排组另计重排请求。结果不包含建索引耗时。发生回退时，报告已完成的重排查询数并将重排指标标为 N/A。
+
+一次真实 SiliconFlow 运行，9 条问题、3 份合成手册：
+
+| 模式 | Recall@3 | MRR@3 | Top-1 来源准确率 | 平均耗时 |
+|---|---:|---:|---:|---:|
+| 向量检索 | 1.000 | 0.926 | 1.000 | 61.4 ms |
+| 向量检索 + 重排 | 1.000 | 1.000 | 1.000 | 244.6 ms |
+
+本次重排提升了首个相关块的排名，覆盖率和首条来源准确率持平，每查询平均增加约 183 ms。样本量和语料规模都很小，延迟还受网络与服务负载影响。重排只能在召回的候选内调整顺序。
 
 ## 实施顺序与验收
 
