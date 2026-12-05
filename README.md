@@ -111,7 +111,7 @@ if (-not (Test-Path .env)) { Copy-Item .env.example .env }
 | `evaluation.py` | 执行检索与 Agent 评估并汇总指标。 |
 | `cli.py` | 提供本地会话和审核交互。 |
 
-配置、服务诊断与知识检索已有实现。Agent、设备工具及 CLI 仍为占位模块。`data/manuals` 保存合成手册，`data/mock` 预留给设备数据。
+配置、服务诊断、知识检索、只读工具和评估草稿校验已有实现。Agent 与 CLI 仍为占位模块。`data/manuals` 保存合成手册，`data/mock` 保存合成设备数据。
 
 ### SiliconFlow 能力诊断
 
@@ -149,6 +149,18 @@ if (-not (Test-Path .env)) { Copy-Item .env.example .env }
 本次重排提升了首个相关块的排名，覆盖率和首条来源准确率持平，每查询平均增加约 183 ms。样本量和语料规模都很小，延迟还受网络与服务负载影响。重排只能在召回的候选内调整顺序。
 
 ## 实施顺序与验收
+
+### 只读工具与评估草稿
+
+- `build_tools(knowledge_base)` 加载固定的合成资料，返回三个 LangChain 工具。设备 ID 必须形如 `P-102`。合法但未登记的 ID 返回 `not_found`，已登记但没有历史的设备返回 `no_records`。
+- 状态快照的压力读数是差压，单位为 kPa。振动用 mm/s RMS，温度用 °C，时间为固定的合成 UTC 观测时间。工具结果标记为模拟数据。
+- 手册工具接受长度为 1–1000 字符的非空技术查询。未命中与检索失败分别返回 `no_relevant_knowledge` 和 `knowledge_unavailable`。工具参数不包含路径、命令或 SQL。
+- `ToolExecutor` 按任务累计最多 6 次结构化调用，只接受助手消息中的已注册工具。图接入时应复用同一任务预算。文档只以标记为不可信的工具数据传递。生成草稿使用独立且未绑定工具的模型调用，不执行草稿中返回的调用。
+- `generate_assessment()` 请求单个 JSON 对象，Pydantic 严格校验字段和范围。证据事实必须是对应来源的原文摘录，推断放在独立字段。无证据时要求未知严重度、零置信度与明确限制。模型输出无效时最多再请求一次，二次失败报告校验错误。每份草稿都要求人工审核，审核流程待图接入。提示词引导和本地验证可以拒绝无效输出，生成时的约束机制取决于供应商。
+
+工具和草稿校验可通过 `python -m pytest -q` 在离线环境复测。
+
+真实探针使用配置中的 DeepSeek-V3.2 和 `response_format=json_schema`。默认思考模式的响应未通过本地评估校验。关闭思考后，初次请求通过，复测仍有响应未通过。当前实现采用提示词生成加本地校验，并对有证据和无证据的合成用例实测通过。原生模式未通过稳定性验证。[SiliconFlow Chat Completion 接口](https://docs.siliconflow.cn/docs/api/chat-completions-post)
 
 | 阶段 | 交付与验证 |
 |---|---|

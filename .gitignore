@@ -14,3 +14,4 @@ __pycache__/
 .aws/
 secrets/
 credentials.json
+.env

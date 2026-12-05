@@ -1,0 +1,18 @@
+{
+  "P-101": {
+    "evidence_id": "status:P-101",
+    "timestamp": "2026-12-05T02:00:00Z",
+    "equipment_status": "standby",
+    "temperature_c": 24.0,
+    "vibration_mm_s_rms": 0.0,
+    "differential_pressure_kpa": 0.0
+  },
+  "P-102": {
+    "evidence_id": "status:P-102",
+    "timestamp": "2026-12-05T02:00:00Z",
+    "equipment_status": "running_with_vibration_alert",
+    "temperature_c": 67.0,
+    "vibration_mm_s_rms": 4.2,
+    "differential_pressure_kpa": 265.0
+  }
+}

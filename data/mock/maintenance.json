@@ -1,0 +1,19 @@
+{
+  "P-101": [],
+  "P-102": [
+    {
+      "evidence_id": "maintenance:P-102:001",
+      "maintenance_date": "2026-10-12",
+      "previous_fault": "Coupling insert wear and increased axial vibration",
+      "replaced_components": ["Coupling insert"],
+      "inspection_record": "The simulated post-service alignment and vibration readings were within the training reference bands."
+    },
+    {
+      "evidence_id": "maintenance:P-102:002",
+      "maintenance_date": "2026-11-28",
+      "previous_fault": null,
+      "replaced_components": [],
+      "inspection_record": "Routine inspection recorded steady flow and a bearing housing temperature of 61 °C."
+    }
+  ]
+}
